@@ -643,6 +643,53 @@ The verifier for this shape is non-custodial and read-only: it holds no keys ove
 
 **Reference implementation (live):** public control index at https://verify.greatnode.org/index (machine-readable form at https://verify.greatnode.org/index.json); open specification, JSON Schema, and zero-dependency offline verifier (Apache-2.0) in the OCRS-1 section of https://github.com/Bastionascent/ocrs-transparency-log. Receipts in the reference implementation are currently signed under a SANDBOX_DEV operational key, labeled as such in-band.
 
+### Registered evidence shape: `preaction-verdict-v1`
+
+`evidenceShape: "preaction-verdict-v1"` declares that the service issues an independent, signed verdict on a proposed payment **before** it is authorized, bound to the exact terms that will be paid, so that anyone can later check that the settled payment is the one that was reviewed. Where `onchain-control-mpt-v1` describes the state of a counterparty, this shape describes the payment decision itself.
+
+```json
+{
+  "extensions": {
+    "bazaar": {
+      "category": "Compliance",
+      "evidenceType": "cryptographic",
+      "evidenceShape": "preaction-verdict-v1",
+      "info": { }
+    }
+  }
+}
+```
+
+A receipt under this shape contains:
+
+| Field | Description |
+|---|---|
+| `verdict` | `"approve"`, `"approve_with_concerns"`, or `"reject"`, with `confidence`. An independent judgment, issued before authorization. |
+| `action_binding_args_hash` | `sha256` of the RFC 8785 canonical payment arguments the verdict covers (payer, `payTo`, amount, asset, chain, authorization validity window, the hash of the seller's accepted payment requirement, and the hash of the exact request being paid for). |
+| `action_binding_tool_hash` / `action_binding_agent_id` / `action_binding_nonce` | The tool, the agent, and a single-use nonce the verdict is bound to. |
+| `decision_ref` | `sha256` over the named preimage fields (listed in-band in `decision_ref_preimage_fields`), identifying this verdict. |
+| `canonicalization_version` | `"rfc8785.v1"`. |
+| signature | BIP-340 Schnorr signature (secp256k1) over the canonical content, verifiable offline against the signer's published key. |
+
+Facts a verifier can prove, without trusting the agent or the verdict issuer:
+
+1. The verdict was signed by the published key and has not been altered.
+2. The payment arguments that were paid equal the arguments the verdict covered (`action_binding_args_hash`).
+3. The EIP-3009 authorization carries the verdict's `decision_ref` as its nonce, so the on-chain `AuthorizationUsed(payer, decision_ref)` event ties the settlement to exactly one verdict, and a retry cannot settle a second time under it.
+4. The settlement transaction contains `Transfer(payer -> payTo, amount)` matching the bound terms.
+
+What stays an external assumption: the verdict's judgment itself (whether `approve` was the right call) is the issuer's assessment, not a property of chain state. The shape makes the judgment attributable and binds it to the payment; it does not make it recomputable.
+
+Verifier requirements for this shape:
+
+1. Canonical content MUST be serialized per RFC 8785 before hashing and signature verification.
+2. A receipt whose signature fails, or whose `action_binding_args_hash` does not equal the hash of the settled terms, MUST be treated as no evidence (never a soft pass).
+3. A settlement whose authorization nonce is not the verdict's `decision_ref` MUST NOT be accepted as evidence for that verdict.
+
+The verdict issuer is non-custodial: it holds no payer keys and never sits in the fund path (`t_custody = 0`).
+
+**Reference implementation (live):** 13 settled x402 purchases on Base from Bazaar-listed sellers plus one refused purchase, each with its verdict, terms, request, response, and settlement, and a standard-library offline checker (`check_run.py`, optional `--rpc` to read the settlement), in https://github.com/babyblueviper1/invinoveritas/tree/main/examples/payment-receipt/seller-runs. Verdicts are signed under the production key published in `keys/governance-pubkey.json` in that repository. These are developer-run purchases, not a certification of the sellers.
+
 ---
 
 ## Backwards Compatibility
